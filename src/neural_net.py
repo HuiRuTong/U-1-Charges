@@ -31,22 +31,10 @@ class ActorCritic(torch.nn.Module):
             torch.nn.Linear(22, 256),
         )
 
-        self.choose_particle = torch.nn.Sequential(
+        self.dense = torch.nn.Sequential(
             torch.nn.Linear(256, 512),
             torch.nn.ReLU(),
-            torch.nn.Linear(512, 6)
-        )
-
-        self.choose_generation = torch.nn.Sequential(
-            torch.nn.Linear(256, 512),
-            torch.nn.ReLU(),
-            torch.nn.Linear(512, 3)
-        )
-
-        self.choose_mod = torch.nn.Sequential(
-            torch.nn.Linear(256, 512),
-            torch.nn.ReLU(),
-            torch.nn.Linear(512, 2)
+            torch.nn.Linear(512, 28)
         )
 
         self.critic = torch.nn.Sequential(
@@ -65,16 +53,14 @@ class ActorCritic(torch.nn.Module):
             val = self.critic(reshaped)
 
         if not value_only:
-            particle_logits = self.choose_particle(reshaped)
-            generation_logits = self.choose_generation(reshaped)
-            mod_logits = self.choose_mod(reshaped)
+            logits = self.dense(reshaped)
 
         if action_only:
-            return particle_logits, generation_logits, mod_logits
+            return logits
         elif value_only:
             return torch.flatten(val)
         else:
-            return particle_logits, generation_logits, mod_logits, torch.flatten(val)
+            return logits, torch.flatten(val)
 
 class PPO():
     def __init__(self, num_epochs, num_transitions, minibatch_size, max_charge, lr,
@@ -84,6 +70,9 @@ class PPO():
         self.minibatch_size = minibatch_size
 
         self.max_charge = max_charge
+        self.charge_indices = [ (i, j)
+                                for i in range(6)
+                                for j in range(3 if i < 2 else 2) ]
 
         self.lr = lr
         self.lr_gamma = lr_gamma
@@ -108,77 +97,41 @@ class PPO():
         self.advantages = torch.zeros(self.num_transitions)
         self.vals_tar = torch.zeros(self.num_transitions)
 
-    def get_action_val(self, observations, action_only=False, value_only=False, get_entropy=False):
-        if action_only:
-            particle_logits, generation_logits, mod_logits = self.actor_critic.forward(observations, action_only=True)
-            ret = ()
+    def get_action_val(self, observations, action_only=False, value_only=False, log_prob_only=False, get_entropy=False):
+        ret = ()
+        if action_only or log_prob_only:
+            logits = self.actor_critic.forward(observations, action_only=True)
         elif value_only:
             return torch.flatten(self.actor_critic.forward(observations, value_only=True))
         else:
-            particle_logits, generation_logits, mod_logits, val = self.actor_critic.forward(observations)
-            ret = (torch.flatten(val),)
-    
-        particle_distr = torch.distributions.Categorical(logits=particle_logits)
-        chosen_particle = particle_distr.sample()
-        particle_log_prob = particle_distr.log_prob(chosen_particle)
+            logits, val = self.actor_critic.forward(observations)
 
-        # For dependent 3rd gen charges
-        generation_mask = torch.concat((torch.zeros((observations.size()[0], 2), dtype=torch.bool),
-                                        torch.unsqueeze(chosen_particle >= 2, dim=-1)), dim=-1)
-        generation_logits.masked_fill_(generation_mask, -torch.inf)
+        mask = torch.zeros((observations.size()[0], 28), dtype=torch.bool)
+        for i in range(observations.size()[0]):
+            for j, idx in enumerate(self.charge_indices):
+                particle, gen = idx
 
-        generation_distr = torch.distributions.Categorical(logits=generation_logits)
-        chosen_generation = generation_distr.sample()
-        generation_log_prob = generation_distr.log_prob(chosen_generation)
+                if observations[i, 3*particle+gen] - 1 < -self.max_charge:
+                    mask[i, 2*j] = 1
+                    continue        # I hate elifs w/ no else >:(
+                if observations[i, 3*particle+gen] + 1 > self.max_charge:
+                    mask[i, 2*j+1] = 1
+        logits.masked_fill_(mask, -torch.inf)
 
-        # To prevent going oob
-        # Note that the 3rd gen charges CAN STILL EXCEED the bounds
-        mod_mask = torch.stack((observations[torch.arange(observations.size()[0]),
-                                               3*chosen_particle+chosen_generation] <= -self.max_charge,
-                                observations[torch.arange(observations.size()[0]),
-                                               3*chosen_particle+chosen_generation] >= self.max_charge),
-                                dim=-1)
-        mod_logits.masked_fill_(mod_mask, -torch.inf)
-
-        mod_distr = torch.distributions.Categorical(logits=mod_logits)
-        chosen_mod = mod_distr.sample()
-        mod_log_prob = mod_distr.log_prob(chosen_mod)
-
-        ret = (torch.tensor((chosen_particle.item(), chosen_generation.item(), chosen_mod.item())),
-               torch.sum(torch.stack((particle_log_prob, generation_log_prob, mod_log_prob)), 0)) + ret
-        if get_entropy:
-            ret += (torch.mean(torch.stack((particle_distr.entropy(), generation_distr.entropy(), mod_distr.entropy()))),)
-        return ret  # I got sick of writing 5 billions ifs
-
-    def get_action_log_probs(self, observations, actions, get_entropy=False):
-        particle_logits, generation_logits, mod_logits = self.actor_critic.forward(observations, action_only=True)
-        particle_distr = torch.distributions.Categorical(logits=particle_logits)
-        chosen_particle = actions[:, 0]
-        particle_log_prob = particle_distr.log_prob(chosen_particle)
-
-        generation_mask = torch.concat((torch.zeros((observations.size()[0], 2), dtype=torch.bool),
-                                        torch.unsqueeze(chosen_particle >= 2, dim=-1)), dim=-1)
-        generation_logits.masked_fill_(generation_mask, -torch.inf)
-
-        generation_distr = torch.distributions.Categorical(logits=generation_logits)
-        chosen_generation = actions[:, 1]
-        generation_log_prob = generation_distr.log_prob(chosen_generation)
-
-        mod_mask = torch.stack((observations[torch.arange(observations.size()[0]),
-                                             3*chosen_particle+chosen_generation] <= -self.max_charge,
-                                observations[torch.arange(observations.size()[0]),
-                                             3*chosen_particle+chosen_generation] >= self.max_charge),
-                                dim=-1)
-        mod_logits.masked_fill_(mod_mask, -torch.inf)
-
-        mod_distr = torch.distributions.Categorical(logits=mod_logits)
-        chosen_mod = actions[:, 2]
-        mod_log_prob = mod_distr.log_prob(chosen_mod)
+        distr = torch.distributions.Categorical(logits=logits)
+        action = distr.sample()
+        log_prob = distr.log_prob(action)
 
         if get_entropy:
-            return (torch.sum(torch.stack((particle_log_prob, generation_log_prob, mod_log_prob)), 0),
-                    torch.mean(torch.stack((particle_distr.entropy(), generation_distr.entropy(), mod_distr.entropy()))))
-        return torch.sum(torch.stack((particle_log_prob, generation_log_prob, mod_log_prob)), 0)
+            ret = (torch.mean(distr.entropy()),)
+
+        if log_prob_only:
+            ret = (log_prob,) + ret
+        else:
+            ret = (action, log_prob) + ret
+            ret += (torch.flatten(val),)
+        
+        return ret  # SHOULD be (action, log_probs, entropy, val)
 
     def calc_gae_tar(self):          # haha gay
         j = self.vals.size()[0] - 3  # index for values since its size depends on the number of terminal and truncated states
@@ -245,9 +198,8 @@ class PPO():
             start = j * self.minibatch_size
             end = (j+1) * self.minibatch_size
 
-            new_log_probs, entropy = self.get_action_log_probs(self.observations[indices[start:end]],
-                                                               self.actions[indices[start:end]],
-                                                               get_entropy=True)
+            new_log_probs, entropy = self.get_action_val(self.observations[indices[start:end]],
+                                                         log_prob_only=True, get_entropy=True)
             new_vals = self.get_action_val(self.observations[indices[start:end]], value_only=True)
             new_vals_tar = self.vals_tar[indices[start:end]]
             ratio = torch.exp(torch.sub(new_log_probs, torch.flatten(self.log_probs[indices[start:end]])))

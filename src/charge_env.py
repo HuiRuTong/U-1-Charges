@@ -35,9 +35,14 @@ class Charge_Env(gym.Env):
         # self.min_err = np.sum(np.divide(np.abs(self.curr_coef), np.array([10, 100, 1000])))
         self.min_err = np.sum(np.divide(np.abs(self.curr_coef), np.array([10, 100])))
 
+        self.charge_indices = [ (i, j)
+                                for i in range(6)
+                                for j in range(3 if i < 2 else 2) ]
         # Here for reference. Unused
         # self.particles = {"q":0, "v":1, "e":2, "u":3, "l":4, "d":5}
-        # self.actions = {"choose_particle":0, "choose_generation":1, "choose_mod":2}
+        # NEW action space:
+        # 0, 1: q_1 -+ 1
+        # 2, 3: q_2 -+ 1 etc
 
     def _upd_charges(self):
         """
@@ -93,12 +98,14 @@ class Charge_Env(gym.Env):
     def get_info(self):
         return f"quadratic coef: {self.curr_coef[0]}\ncubic coef: {self.curr_coef[1]}\n"
 
-    def step(self, action, found_charges, log_file=None):
-        chosen_particle = action[0]
-        chosen_generation = action[1]
-        chosen_mod = action[2]
+    def decode_action(self, action):
+        charge_idx, mod = divmod(action.item(), 2)
+        return *self.charge_indices[charge_idx], mod
 
-        self.charges[chosen_particle, chosen_generation] += (-1 if not chosen_mod else 1)
+    def step(self, action, found_charges, log_file=None):
+        chosen_particle, chosen_gen, chosen_mod = self.decode_action(action)
+
+        self.charges[chosen_particle, chosen_gen] += (-1 if not chosen_mod else 1)
         self._upd_charges()
 
         # To prevent all 0s from being marked as a duplicate
