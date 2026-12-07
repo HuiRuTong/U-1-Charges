@@ -151,6 +151,10 @@ class PPO():
         return ret  # I got sick of writing 5 billions ifs
 
     def get_action_log_probs(self, observations, actions, get_entropy=False):
+        """
+            This generates the log probabilities for a set of actions.
+            It does NOT sample new actions.
+        """
         particle_logits, generation_logits, mod_logits = self.actor_critic.forward(observations, action_only=True)
         particle_distr = torch.distributions.Categorical(logits=particle_logits)
         chosen_particle = actions[:, 0]
