@@ -139,13 +139,10 @@ class PPO():
         logits = self.actor_critic.forward(observations, value_only=True)
         distr = torch.distributions.Categorical(logits=logits)
 
-        ret = (distr.log_prob(actions),)
-
         if get_entropy:
             distr.entropy()
-            ret += (torch.mean(distr.entropy()),)
-
-        return ret
+            return distr.log_prob(actions), torch.mean(distr.entropy())
+        return distr.log_prob(actions)
 
     def calc_gae_tar(self):          # haha gay
         j = self.vals.size()[0] - 3  # index for values since its size depends on the number of terminal and truncated states

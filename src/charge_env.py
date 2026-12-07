@@ -13,13 +13,7 @@ class Charge_Env(gym.Env):
         self._np_random = np.random.default_rng(seed)
 
         self.observation_space = Charge_Space(max_charge=5, seed=seed)
-        self.action_space = gym.spaces.Dict(
-                                {
-                                 "choose_particle":gym.spaces.Discrete(6, dtype=np.int32),
-                                 "choose_generation":gym.spaces.Discrete(3, dtype=np.int32),
-                                 "modify_charge":gym.spaces.Discrete(2, dtype=np.int32),
-                                }
-                            )   # Mostly just here for convention's sake. Goes unused
+        self.action_space = gym.spaces.Discrete(28)
         self.charges, self.charges_sum, self.curr_coef, self.prev_coef = self.observation_space.sample()
 
         self.rwd_func = rwd_func
