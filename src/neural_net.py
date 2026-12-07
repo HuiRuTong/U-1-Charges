@@ -97,9 +97,9 @@ class PPO():
         self.advantages = torch.zeros(self.num_transitions)
         self.vals_tar = torch.zeros(self.num_transitions)
 
-    def get_action_val(self, observations, action_only=False, value_only=False, log_prob_only=False, get_entropy=False):
+    def get_action_val(self, observations, action_only=False, value_only=False, get_entropy=False):
         ret = ()
-        if action_only or log_prob_only:
+        if action_only:
             logits = self.actor_critic.forward(observations, action_only=True)
         elif value_only:
             return torch.flatten(self.actor_critic.forward(observations, value_only=True))
@@ -121,17 +121,31 @@ class PPO():
         distr = torch.distributions.Categorical(logits=logits)
         action = distr.sample()
         log_prob = distr.log_prob(action)
+        ret = (action, log_prob)
 
         if get_entropy:
-            ret = (torch.mean(distr.entropy()),)
-
-        if log_prob_only:
-            ret = (log_prob,) + ret
-        else:
-            ret = (action, log_prob) + ret
-            ret += (torch.flatten(val),)
+            ret += (torch.mean(distr.entropy()),)
         
+        ret += (torch.flatten(val),)
         return ret  # SHOULD be (action, log_probs, entropy, val)
+
+    def get_action_log_probs(self, observations, actions, get_entropy):
+        # AHHH SO THAT'S WHY I HAD TWO SEPARATE FUNCTIONS!!
+        # I HAVE THE MEMORY OF A GOLDFISH
+        """
+            This generates the log probabilities for a set of actions.
+            It does NOT sample new actions.
+        """
+        logits = self.actor_critic.forward(observations, value_only=True)
+        distr = torch.distributions.Categorical(logits=logits)
+
+        ret = (distr.log_prob(actions),)
+
+        if get_entropy:
+            distr.entropy()
+            ret += (torch.mean(distr.entropy()),)
+
+        return ret
 
     def calc_gae_tar(self):          # haha gay
         j = self.vals.size()[0] - 3  # index for values since its size depends on the number of terminal and truncated states
@@ -198,8 +212,8 @@ class PPO():
             start = j * self.minibatch_size
             end = (j+1) * self.minibatch_size
 
-            new_log_probs, entropy = self.get_action_val(self.observations[indices[start:end]],
-                                                         log_prob_only=True, get_entropy=True)
+            new_log_probs, entropy = self.get_action_log_probs(self.observations[indices[start:end]],
+                                                               self.actions[indices[start:end]], get_entropy=True)
             new_vals = self.get_action_val(self.observations[indices[start:end]], value_only=True)
             new_vals_tar = self.vals_tar[indices[start:end]]
             ratio = torch.exp(torch.sub(new_log_probs, torch.flatten(self.log_probs[indices[start:end]])))
