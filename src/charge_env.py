@@ -13,7 +13,7 @@ class Charge_Env(gym.Env):
         self._np_random = np.random.default_rng(seed)
 
         self.observation_space = Charge_Space(max_charge=5, seed=seed)
-        self.action_space = gym.spaces.Discrete(28)
+        self.action_space = gym.spaces.Discrete(28, seed=seed)
         self.charges, self.charges_sum, self.curr_coef, self.prev_coef = self.observation_space.sample()
 
         self.rwd_func = rwd_func

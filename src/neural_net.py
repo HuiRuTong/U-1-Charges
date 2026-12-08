@@ -136,12 +136,25 @@ class PPO():
             This generates the log probabilities for a set of actions.
             It does NOT sample new actions.
         """
-        logits = self.actor_critic.forward(observations, value_only=True)
-        distr = torch.distributions.Categorical(logits=logits)
 
+        logits = self.actor_critic.forward(observations, action_only=True)
+
+        mask = torch.zeros((observations.size()[0], 28), dtype=torch.bool)
+        for i in range(observations.size()[0]):
+            for j, idx in enumerate(self.charge_indices):
+                particle, gen = idx
+
+                if observations[i, 3*particle+gen] - 1 < -self.max_charge:
+                    mask[i, 2*j] = 1
+                    continue        # I hate elifs w/ no else >:(
+                if observations[i, 3*particle+gen] + 1 > self.max_charge:
+                    mask[i, 2*j+1] = 1
+        logits.masked_fill_(mask, -torch.inf)
+        
+        distr = torch.distributions.Categorical(logits=logits)
+        
         if get_entropy:
-            distr.entropy()
-            return distr.log_prob(actions), torch.mean(distr.entropy())
+            return torch.sum(distr.log_prob(actions), 1), torch.mean(distr.entropy())
         return distr.log_prob(actions)
 
     def calc_gae_tar(self):          # haha gay
