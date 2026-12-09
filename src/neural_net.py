@@ -152,9 +152,10 @@ class PPO():
         logits.masked_fill_(mask, -torch.inf)
         
         distr = torch.distributions.Categorical(logits=logits)
-        
+
+        log = distr.log_prob(actions)
         if get_entropy:
-            return torch.sum(distr.log_prob(actions), 1), torch.mean(distr.entropy())
+            return distr.log_prob(actions), torch.mean(distr.entropy())
         return distr.log_prob(actions)
 
     def calc_gae_tar(self):          # haha gay

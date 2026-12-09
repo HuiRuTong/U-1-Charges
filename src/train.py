@@ -73,8 +73,8 @@ def train(num_iterations, num_transitions, num_epochs, max_steps, log_file, lr_u
         env.rewards_sum = 0.0
 
         agent.observations = torch.stack(observations).detach()
-        agent.actions = torch.stack(actions).detach()
-        agent.log_probs = torch.stack(log_probs).detach()
+        agent.actions = torch.concat(actions).detach()
+        agent.log_probs = torch.concat(log_probs).detach()
         agent.vals = torch.stack(vals).detach()
         agent.vals_offset = torch.tensor(vals_offset, dtype=torch.int32)
         agent.rewards = torch.tensor(rewards, dtype=torch.float32)
